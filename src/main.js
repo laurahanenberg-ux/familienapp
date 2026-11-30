@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import {
   isoOf, parse, addDays, todayIso, MONTHS, WD, fmtDay, fmtShort, isoWeek, holidayOn, ferienOn, occursOn
 } from './dates.js';
+import { budgetState, loadBudget, renderBudget } from './budget.js';
 import './styles.css';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -19,11 +20,12 @@ const CAT_LABEL = Object.fromEntries(CATS);
 const REPEAT_LABEL = { weekly: 'jede Woche', biweekly: 'alle 2 Wochen', monthly: 'jeden Monat', yearly: 'jedes Jahr' };
 const REM_TIMED = [[0, 'Zur Startzeit'], [15, '15 Min. vorher'], [60, '1 Std. vorher'], [180, '3 Std. vorher'], [1440, '1 Tag vorher'], [10080, '1 Woche vorher']];
 const REM_ALLDAY = [[0, 'Am Tag, 8 Uhr'], [1440, 'Am Vortag, 8 Uhr'], [2880, '2 Tage vorher, 8 Uhr'], [10080, '1 Woche vorher, 8 Uhr']];
-const VIEWS = ['kalender', 'einkauf', 'aufgaben', 'einstellungen'];
+const VIEWS = ['kalender', 'einkauf', 'aufgaben', 'budget', 'einstellungen'];
 const ICONS = {
   kalender: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   einkauf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h14l-1.5 12h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
   aufgaben: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+  budget: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5a4 4 0 1 0 0 7M7 11h6M7 13.5h6"/></svg>',
   einstellungen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>'
 };
 
@@ -101,8 +103,10 @@ async function loadAll() {
     sb.from('shopping').select('*'),
     sb.from('todos').select('*')
   ]);
+  const berr = await loadBudget(sb);
   const err = [fam, mem, ev, sh, td].find((r) => r.error);
   if (err) setError('Daten konnten nicht geladen werden: ' + errText(err.error));
+  else if (berr) setError('Budget konnte nicht geladen werden: ' + errText(berr));
   else setError('');
   state.family = fam.data; state.members = mem.data || [];
   state.events = (ev.data || []).map(toEv); state.shopping = sh.data || []; state.todos = td.data || [];
@@ -113,6 +117,7 @@ const reloadTimers = {};
 function reload(table) {
   clearTimeout(reloadTimers[table]);
   reloadTimers[table] = setTimeout(async () => {
+    if (table === 'budget') { await loadBudget(sb); render(); return; }
     const { data, error } = await sb.from(table).select('*');
     if (error) return;
     if (table === 'events') state.events = data.map(toEv); else state[table] = data;
@@ -125,9 +130,12 @@ function subscribe() {
   for (const t of ['events', 'shopping', 'todos', 'members']) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `family_id=eq.${fam}` }, () => reload(t));
   }
+  for (const t of ['budget_entries', 'budget_config']) {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `family_id=eq.${fam}` }, () => reload('budget'));
+  }
   channel.subscribe();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) loadAll(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me && !state.demo) loadAll(); });
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS.includes(v)) { state.view = v; render(); } });
 
 // ---------- Anmeldung ----------
@@ -190,7 +198,7 @@ function renderShell() {
     <header class="top">
       <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><h1>Familienapp</h1><div class="legend" id="legend"></div></div>
       <nav class="tabs" id="tabs">
-        ${[['kalender', 'Kalender'], ['einkauf', 'Einkauf'], ['aufgaben', 'Aufgaben'], ['einstellungen', 'Mehr']].map(([k, l]) =>
+        ${[['kalender', 'Kalender'], ['einkauf', 'Einkauf'], ['aufgaben', 'Aufgaben'], ['budget', 'Budget'], ['einstellungen', 'Mehr']].map(([k, l]) =>
           `<button class="tab" data-view="${k}">${ICONS[k]}<span>${l}</span>${k === 'einkauf' || k === 'aufgaben' ? `<span class="count" id="cnt-${k}" hidden></span>` : ''}</button>`).join('')}
       </nav>
     </header>
@@ -212,6 +220,7 @@ function render() {
   if (state.view === 'kalender') renderCal();
   else if (state.view === 'einkauf') renderShop();
   else if (state.view === 'aufgaben') renderTodo();
+  else if (state.view === 'budget') renderBudget($('#view'), { sb, esc, people, setError, errText, rerender: render });
   else renderSettings();
 }
 
@@ -244,10 +253,11 @@ function renderCal() {
   if (!$('#grid', v)) {
     v.innerHTML = `<section class="cal-layout">
       <div class="panel">
-        <div class="cal-head"><h2 id="month-label"></h2>
+        <div class="cal-head"><h2><button class="month-btn" id="month-label" aria-label="Monat wählen"></button><input type="month" class="month-pick" id="month-pick" tabindex="-1" aria-hidden="true"></h2>
           <div class="cal-nav"><button class="btn icon" id="prev" aria-label="Vorheriger Monat">‹</button><button class="btn" id="today-btn">Heute</button><button class="btn icon" id="next" aria-label="Nächster Monat">›</button><button class="btn primary" id="add-ev">+ Termin</button></div></div>
         <div class="filters" id="filters"></div>
         <div class="grid" id="grid"></div>
+        <ul class="month-notes" id="month-notes"></ul>
         <div class="cats">${CATS.map(([k, l]) => `<span class="k-${k}"><i class="sw"></i>${esc(l)}</span>`).join('')}<span><i class="sw fe"></i>Schulferien Thüringen</span></div>
       </div>
       <aside class="side">
@@ -258,6 +268,25 @@ function renderCal() {
     $('#prev').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() - 1, 1); render(); };
     $('#next').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + 1, 1); render(); };
     $('#today-btn').onclick = () => { const n = new Date(); state.cursor = new Date(n.getFullYear(), n.getMonth(), 1); state.selected = todayIso(); render(); };
+    // Monat direkt wählen (Tipp auf den Monatsnamen) und Wischen links/rechts
+    $('#month-label').onclick = () => {
+      const p = $('#month-pick');
+      p.value = `${state.cursor.getFullYear()}-${String(state.cursor.getMonth() + 1).padStart(2, '0')}`;
+      try { p.showPicker(); } catch { p.focus(); p.click(); }
+    };
+    $('#month-pick').onchange = (e) => {
+      const [y, mo] = (e.target.value || '').split('-').map(Number); if (!y) return;
+      state.cursor = new Date(y, mo - 1, 1); render();
+    };
+    let tx = null, ty = null;
+    $('#grid').addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+    $('#grid').addEventListener('touchend', (e) => {
+      if (tx == null) return;
+      const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + (dx < 0 ? 1 : -1), 1); render();
+      }
+    }, { passive: true });
     $('#add-ev').onclick = () => openEvent(null, state.selected);
     $('#add-ev-day').onclick = () => openEvent(null, state.selected);
     $('#filters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { state.filter = b.dataset.f; render(); } };
@@ -282,7 +311,7 @@ function renderCal() {
     h += `<div class="kw">${isoWeek(addDays(start, w * 7))}</div>`;
     for (let i = 0; i < 7; i++) {
       const d = addDays(start, w * 7 + i), iso = isoOf(d), evs = eventsOn(iso, state.filter), hol = holidayOn(iso), fe = ferienOn(iso);
-      const cls = ['day', d.getMonth() !== m ? 'out' : '', iso === t ? 'today' : '', iso === state.selected ? 'sel' : '', i >= 5 || hol ? 'we' : '', fe ? 'fe' : ''].join(' ');
+      const cls = ['day', d.getMonth() !== m ? 'out' : '', iso === t ? 'today' : '', iso === state.selected ? 'sel' : '', i >= 5 || hol ? 'we' : '', hol ? 'hl' : '', fe ? 'fe' : ''].join(' ');
       const label = fmtDay(iso) + (hol ? ', ' + hol : '') + (fe ? ', ' + fe[2] : '') + (evs.length ? ', ' + evs.length + ' Termin' + (evs.length > 1 ? 'e' : '') : '');
       const feLabel = fe && (iso === fe[0] || i === 0 || d.getDate() === 1) ? `<span class="fer">${esc(fe[2])}</span>` : '';
       h += `<button class="${cls}" data-date="${iso}" aria-label="${esc(label)}"><span class="n">${d.getDate()}</span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${feLabel}<span class="evs">` +
@@ -291,6 +320,15 @@ function renderCal() {
     }
   }
   $('#grid').innerHTML = h;
+  // Feiertage und Ferien dieses Monats als Liste
+  const notes = [], seenFe = new Set();
+  for (let day = 1; day <= dim; day++) {
+    const iso = isoOf(new Date(y, m, day)), hol = holidayOn(iso), fe = ferienOn(iso);
+    if (hol) notes.push(`<li><span class="d">${fmtShort(iso)}</span><span class="h">${esc(hol)}</span></li>`);
+    if (fe && !seenFe.has(fe[0])) { seenFe.add(fe[0]); notes.push(`<li><span class="d">${fmtShort(fe[0])}${fe[1] !== fe[0] ? '–' + fmtShort(fe[1]) : ''}</span><span class="fz">${esc(fe[2])} (Thüringen)</span></li>`); }
+  }
+  $('#month-notes').innerHTML = notes.join('');
+  $('#month-notes').hidden = !notes.length;
   const s = state.selected, sev = eventsOn(s, state.filter), sfe = ferienOn(s);
   $('#day-label').textContent = s === t ? 'Heute, ' + fmtDay(s).split(', ')[1] : fmtDay(s);
   $('#day-hol').textContent = [holidayOn(s) ? 'Feiertag: ' + holidayOn(s) : '', sfe ? sfe[2] + ' (' + fmtShort(sfe[0]) + (sfe[1] !== sfe[0] ? '–' + fmtShort(sfe[1]) : '') + ')' : ''].filter(Boolean).join(' · ');
@@ -580,7 +618,27 @@ async function drawPush() {
 // ---------- Service Worker ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 
-if (SUPABASE_URL.includes('DEIN-PROJEKT')) {
+// Nur beim Entwickeln: Ansicht mit Beispieldaten ohne Anmeldung (http://localhost:5173/?demo)
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo')) {
+  const t = todayIso(), m = t.slice(0, 7), uid = 'demo';
+  state.demo = true;
+  state.session = { user: { id: uid, email: 'demo@example.com' } };
+  state.me = { user_id: uid, family_id: 'f', person: 'a', name: 'Anna' };
+  state.members = [state.me, { user_id: 'x', family_id: 'f', person: 'b', name: 'Ben' }];
+  state.family = { invite_code: 'abcd1234' };
+  state.events = [
+    { id: '1', title: 'Zahnarzt', date: t, endDate: '', allDay: false, start: '09:30', end: '10:15', who: 'a', cat: 'arzt', repeat: 'none', until: '', note: '', reminders: [60] },
+    { id: '2', title: 'Oma', date: '1950-' + t.slice(5), endDate: '', allDay: true, start: '', end: '', who: 'both', cat: 'geburtstag', repeat: 'yearly', until: '', note: '', reminders: [0] },
+    { id: '3', title: 'Spätdienst', date: t, endDate: '', allDay: false, start: '14:00', end: '22:00', who: 'b', cat: 'arbeit', repeat: 'weekly', until: '', note: '', reminders: [] }
+  ];
+  state.shopping = [{ id: 's1', text: 'Milch', done: false, created_at: '1' }];
+  state.todos = [{ id: 't1', text: 'Kita-Anmeldung', who: 'both', due: t, done: false, created_at: '1' }];
+  budgetState.config = { cats: [{ n: 'Lebensmittel', b: 400, c: '#3d8b5a' }, { n: 'Freizeit', b: 60, c: '#5aa39a' }, { n: 'Online', b: 0, c: '#56657a' }], frei: 460, note: '' };
+  budgetState.entries = [{ id: 'e1', date: t, month: m, amt: 52.3, cat: 'Lebensmittel', pay: 'gemeinsam', note: 'Wocheneinkauf', created_at: '1' },
+    { id: 'e2', date: t, month: m, amt: 19.9, cat: 'Online', pay: 'b', note: '', created_at: '2' }];
+  state.loaded = true;
+  renderShell(); render();
+} else if (SUPABASE_URL.includes('DEIN-PROJEKT')) {
   app.innerHTML = '<div class="auth panel"><h2>Noch nicht eingerichtet</h2><p>In src/config.js fehlen die Supabase-Zugangsdaten.</p></div>';
 } else {
   watchAuth();

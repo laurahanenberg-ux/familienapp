@@ -117,6 +117,14 @@ textarea.field{resize:vertical;min-height:64px}
   .hol,.fer,.ev .t,.ev .ini,.more{display:none}
   .evs{flex-direction:row;flex-wrap:wrap;gap:3px}
   .ev{padding:0;border:0;width:8px;height:8px;border-radius:50%;background:var(--k)}
+  /* Feiertag: Zahl in Feiertagsfarbe mit Ring; Ferien: kräftigere Fläche mit Linie unten */
+  .day.hl .n{color:var(--holiday);box-shadow:inset 0 0 0 1.5px var(--holiday)}
+  .day.today.hl .n{color:var(--accent-fg)}
+  .day.fe{background:color-mix(in srgb, var(--ferien) 18%, transparent);box-shadow:inset 0 -3px 0 var(--ferien)}
+  .day.fe.sel{box-shadow:inset 0 0 0 2px var(--accent), inset 0 -3px 0 var(--ferien)}
+  .cal-head{padding:10px 10px 8px}
+  .cal-nav .btn.icon{padding:9px 15px;font-size:1.1rem}
+  .cal-head h2{font-size:1.15rem}
 }
 .side{display:flex;flex-direction:column;gap:16px}
 .side .panel{padding:14px;display:flex;flex-direction:column;gap:10px}
@@ -167,4 +175,50 @@ textarea.field{resize:vertical;min-height:64px}
 .settings .panel{padding:16px;display:flex;flex-direction:column;gap:10px}
 .code{font-family:ui-monospace,Consolas,monospace;font-size:1.4rem;letter-spacing:.15em;background:var(--surface-2);padding:8px 14px;border-radius:9px;align-self:flex-start;user-select:all}
 .status-ok{color:var(--ok);font-weight:500}
+/* Budget */
+.budget{max-width:720px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.bud-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.b-mlabel{min-width:130px;text-align:center;font-weight:600}
+.b-card{padding:16px;display:flex;flex-direction:column;gap:10px}
+.b-big{font-family:var(--f-display);font-size:1.8rem;font-weight:700;font-variant-numeric:tabular-nums}
+.b-bar{position:relative;height:12px;background:var(--line);border-radius:6px;overflow:hidden}
+.b-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--ok)}
+.b-bar.warn i{background:var(--k-besonders)} .b-bar.bad i{background:var(--warn)}
+.b-bar b{position:absolute;top:0;bottom:0;width:2px;background:var(--fg);opacity:.5}
+.b-tabs label{flex:1;justify-content:center}
+.b-amt{font-size:1.6rem;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.b-hint{margin:0;font-size:.9rem;padding:8px 10px;border-radius:9px;background:var(--surface-2);color:var(--muted)}
+.b-hint.ok{background:color-mix(in srgb, var(--ok) 14%, transparent);color:var(--fg)}
+.b-hint.bad{background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--fg)}
+.b-hint.priv{background:color-mix(in srgb, var(--accent) 14%, transparent);color:var(--fg)}
+.b-cat{display:flex;flex-direction:column;gap:5px;padding:10px 0;border-top:1px solid var(--line)}
+.b-cat:first-child{border-top:0}
+.b-cattop{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.b-vals{font-variant-numeric:tabular-nums;white-space:nowrap}
+.b-pill{font-size:.72rem;padding:1px 8px;border-radius:20px;margin-left:4px;font-weight:500}
+.b-pill.ok{background:color-mix(in srgb, var(--ok) 16%, transparent);color:var(--ok)}
+.b-pill.warn{background:color-mix(in srgb, var(--k-besonders) 20%, transparent);color:var(--holiday)}
+.b-pill.bad{background:color-mix(in srgb, var(--warn) 16%, transparent);color:var(--warn)}
+.b-pill.priv{background:color-mix(in srgb, var(--accent) 16%, transparent);color:var(--accent)}
+.b-flag{padding:8px 10px;border-radius:9px;font-size:.9rem;background:color-mix(in srgb, var(--k-besonders) 16%, transparent)}
+.b-flag.bad{background:color-mix(in srgb, var(--warn) 14%, transparent)}
+.b-entry{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}
+.b-entry:first-child{border-top:0}
+.x.armed{color:var(--warn);font-size:.8rem;font-weight:600}
+.tblwrap{overflow-x:auto}
+.b-table{width:100%;border-collapse:collapse;font-size:.9rem}
+.b-table td,.b-table th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.b-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.good{color:var(--ok)} .bad{color:var(--warn)} .warnc{color:var(--holiday)}
+
+/* Feiertage & Ferien des Monats */
+.month-notes{list-style:none;margin:0;padding:10px 14px 14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px;font-size:.85rem}
+.month-notes li{display:flex;gap:8px;align-items:baseline}
+.month-notes .d{font-variant-numeric:tabular-nums;color:var(--muted);min-width:92px}
+.month-notes .h{color:var(--holiday);font-weight:500}
+.month-notes .fz{color:var(--ferien);font-weight:500}
+.month-btn{border:0;background:none;padding:2px 4px;font:inherit;display:inline-flex;align-items:center;gap:6px;border-radius:8px}
+.month-btn::after{content:"▾";font-size:.8em;color:var(--muted)}
+.month-pick{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+
 @media (prefers-reduced-motion:no-preference){.tab,.btn,.chipbtn,.day{transition:background-color .15s,border-color .15s,box-shadow .15s}}
