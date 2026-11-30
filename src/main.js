@@ -664,6 +664,9 @@ async function renderSettings() {
         : `<p style="margin:0">Dein Partner tritt mit diesem Code bei. Er legt in der App ein eigenes Konto an und wählt „Mit Einladungscode beitreten“.</p>
            <div class="code">${esc(state.family?.invite_code || '…')}</div>`}
     </div>
+    <div class="panel"><h2>Sicherung</h2>
+      <p style="margin:0">Speichert alle Termine, Listen, Kategorien und das Budget als Datei auf diesem Gerät. Am besten ab und zu machen, z. B. einmal im Monat.</p>
+      <button class="btn" id="export" style="align-self:flex-start">Daten exportieren</button><p class="err" id="export-msg"></p></div>
     <div class="panel"><h2>App aufs Handy</h2>
       <p style="margin:0">In Chrome oben rechts auf <b>⋮</b> tippen und <b>„Zum Startbildschirm hinzufügen“</b> bzw. <b>„App installieren“</b> wählen. Danach öffnet sich die Familienapp wie jede andere App.</p></div>
     <div class="panel"><h2>Konto</h2><p class="muted" style="margin:0">Angemeldet als ${esc(state.session.user.email)}</p>
@@ -676,8 +679,37 @@ async function renderSettings() {
   };
   $('#logout').onclick = () => sb.auth.signOut();
   wireCats();
+  $('#export').onclick = exportData;
   drawPush();
 }
+// Sicherung: alles aus der Datenbank frisch laden und als JSON-Datei speichern
+async function exportData() {
+  const btn = $('#export'), msg = $('#export-msg');
+  btn.disabled = true; msg.textContent = '';
+  try {
+    let data;
+    if (state.demo) {
+      data = { events: state.events, shopping: state.shopping, todos: state.todos, categories: cats(), budget_config: budgetState.config, budget_entries: budgetState.entries, members: state.members };
+    } else {
+      const tables = ['members', 'events', 'shopping', 'todos', 'categories', 'budget_config', 'budget_entries'];
+      const res = await Promise.all(tables.map((t) => sb.from(t).select('*')));
+      const bad = res.find((r) => r.error); if (bad) throw bad.error;
+      data = Object.fromEntries(tables.map((t, i) => [t, res[i].data]));
+      data.members = data.members.map(({ person, name }) => ({ person, name }));
+    }
+    const file = { app: 'Familienapp', version: 1, exported_at: new Date().toISOString(), ...data };
+    const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `familienapp-sicherung-${todayIso()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    msg.innerHTML = '<span class="status-ok">Gespeichert.</span> Die Datei liegt in deinen Downloads.';
+  } catch (e) {
+    msg.textContent = 'Export fehlgeschlagen: ' + errText(e);
+  }
+  btn.disabled = false;
+}
+
 // Kategorien bearbeiten
 async function catWrite(fn) {
   $('#cat-err').textContent = '';
