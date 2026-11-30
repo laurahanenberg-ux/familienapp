@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import {
-  isoOf, parse, addDays, todayIso, MONTHS, WD, fmtDay, fmtShort, isoWeek, holidayOn, ferienOn, occursOn
+  isoOf, parse, addDays, todayIso, MONTHS, WD, fmtDay, fmtShort, isoWeek, holidayOn, ferienOn, occursOn, occStart, spanOf
 } from './dates.js';
 import { budgetState, loadBudget, renderBudget } from './budget.js';
 import './styles.css';
@@ -12,11 +12,12 @@ const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------- Konstanten ----------
-const CATS = [
-  ['termin', 'Termin'], ['geburtstag', 'Geburtstag'], ['besuch', 'Besuch'], ['arbeit', 'Arbeit'],
-  ['arzt', 'Arzt & Gesundheit'], ['freizeit', 'Freizeit & Urlaub'], ['besonders', 'Besonderheit']
-];
-const CAT_LABEL = Object.fromEntries(CATS);
+// Standard-Kategorien (werden in der Datenbank pro Familie angelegt und sind dort änderbar)
+const DEFAULT_CATS = [
+  ['termin', 'Termin', '#607D8B'], ['geburtstag', 'Geburtstag', '#D6409F'], ['besuch', 'Besuch', '#EF7D22'], ['arbeit', 'Arbeit', '#6A5ACD'],
+  ['arzt', 'Arzt & Gesundheit', '#D9383A'], ['freizeit', 'Freizeit & Urlaub', '#2E9D5B'], ['besonders', 'Besonderheit', '#C9A100']
+].map(([key, name, color], i) => ({ key, name, color, sort: i + 1 }));
+const SWATCHES = ['#607D8B', '#D6409F', '#EF7D22', '#6A5ACD', '#D9383A', '#2E9D5B', '#C9A100', '#1E88E5', '#00897B', '#8D6E63', '#F4511E', '#7CB342', '#5E35B1', '#E91E63'];
 const REPEAT_LABEL = { weekly: 'jede Woche', biweekly: 'alle 2 Wochen', monthly: 'jeden Monat', yearly: 'jedes Jahr' };
 const REM_TIMED = [[0, 'Zur Startzeit'], [15, '15 Min. vorher'], [60, '1 Std. vorher'], [180, '3 Std. vorher'], [1440, '1 Tag vorher'], [10080, '1 Woche vorher']];
 const REM_ALLDAY = [[0, 'Am Tag, 8 Uhr'], [1440, 'Am Vortag, 8 Uhr'], [2880, '2 Tage vorher, 8 Uhr'], [10080, '1 Woche vorher, 8 Uhr']];
@@ -32,7 +33,7 @@ const ICONS = {
 // ---------- Zustand ----------
 const state = {
   session: null, me: null, family: null, members: [],
-  events: [], shopping: [], todos: [],
+  events: [], shopping: [], todos: [], cats: [],
   view: VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'kalender',
   cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   selected: todayIso(), filter: 'all', todoFilter: 'all', loaded: false, error: ''
@@ -48,7 +49,15 @@ const whoName = (w) => (w === 'both' ? 'Gemeinsam' : people()[w] || '');
 const whoClass = (w) => (w === 'a' ? 'c-a' : w === 'b' ? 'c-b' : 'c-both');
 const first = (s) => (String(s || '?').trim().charAt(0) || '?').toUpperCase();
 const whoIni = (w) => (w === 'both' ? first(people().a) + first(people().b) : first(people()[w]));
-const catOf = (e) => (CAT_LABEL[e.cat] ? e.cat : 'termin');
+const cats = () => (state.cats.length ? state.cats : DEFAULT_CATS);
+const catOf = (e) => cats().find((c) => c.key === e.cat) || cats()[0];
+// Schrift auf der Farbe: weiß, außer bei sehr hellen Farben
+function inkOn(hex) {
+  const n = parseInt(String(hex).slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.42 ? '#17232B' : '#FFFFFF';
+}
+const catStyle = (c) => `--k:${c.color};--ki:${inkOn(c.color)}`;
 
 // Datenbank-Zeile <-> App-Objekt
 const toEv = (r) => ({
@@ -96,15 +105,17 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [fam, mem, ev, sh, td] = await Promise.all([
+  const [fam, mem, ev, sh, td, ct] = await Promise.all([
     sb.from('families').select('*').maybeSingle(),
     sb.from('members').select('*'),
     sb.from('events').select('*'),
     sb.from('shopping').select('*'),
-    sb.from('todos').select('*')
+    sb.from('todos').select('*'),
+    sb.from('categories').select('*').order('sort')
   ]);
   const berr = await loadBudget(sb);
-  const err = [fam, mem, ev, sh, td].find((r) => r.error);
+  const err = [fam, mem, ev, sh, td, ct].find((r) => r.error);
+  state.cats = ct.data || [];
   if (err) setError('Daten konnten nicht geladen werden: ' + errText(err.error));
   else if (berr) setError('Budget konnte nicht geladen werden: ' + errText(berr));
   else setError('');
@@ -118,16 +129,16 @@ function reload(table) {
   clearTimeout(reloadTimers[table]);
   reloadTimers[table] = setTimeout(async () => {
     if (table === 'budget') { await loadBudget(sb); render(); return; }
-    const { data, error } = await sb.from(table).select('*');
+    const { data, error } = table === 'categories' ? await sb.from(table).select('*').order('sort') : await sb.from(table).select('*');
     if (error) return;
-    if (table === 'events') state.events = data.map(toEv); else state[table] = data;
+    if (table === 'events') state.events = data.map(toEv); else if (table === 'categories') state.cats = data; else state[table] = data;
     render();
   }, 250);
 }
 function subscribe() {
   const fam = state.me.family_id;
   channel = sb.channel('familie');
-  for (const t of ['events', 'shopping', 'todos', 'members']) {
+  for (const t of ['events', 'shopping', 'todos', 'members', 'categories']) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `family_id=eq.${fam}` }, () => reload(t));
   }
   for (const t of ['budget_entries', 'budget_config']) {
@@ -212,6 +223,7 @@ function renderShell() {
 
 function render() {
   if (!$('#view')) return;
+  document.body.dataset.view = state.view;
   document.querySelectorAll('.tab').forEach((t) => t.setAttribute('aria-current', t.dataset.view === state.view ? 'page' : 'false'));
   const cs = state.shopping.filter((x) => !x.done).length, ct = state.todos.filter((x) => !x.done).length;
   const s = $('#cnt-einkauf'), t = $('#cnt-aufgaben');
@@ -225,46 +237,96 @@ function render() {
 }
 
 // ---------- Kalender ----------
+const visible = (e, f) => f === 'all' || e.who === f || e.who === 'both';
+const evOrder = (x, y) => spanOf(y) - spanOf(x) || (x.allDay || !x.start ? 0 : 1) - (y.allDay || !y.start ? 0 : 1) || x.start.localeCompare(y.start) || x.title.localeCompare(y.title);
 function eventsOn(iso, f) {
-  return state.events.filter((e) => occursOn(e, iso) && (f === 'all' || e.who === f || e.who === 'both'))
-    .sort((x, y) => (x.allDay || !x.start ? 0 : 1) - (y.allDay || !y.start ? 0 : 1) || x.start.localeCompare(y.start) || x.title.localeCompare(y.title));
+  return state.events.filter((e) => occursOn(e, iso) && visible(e, f)).sort(evOrder);
 }
 const timeLabel = (e) => (e.allDay || !e.start ? 'ganztägig' : e.start + (e.end ? '–' + e.end : '') + ' Uhr');
+const wdShort = (iso) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][parse(iso).getDay()];
+function ageOf(e, iso) {
+  if (catOf(e).key !== 'geburtstag' || e.repeat !== 'yearly' || !iso) return '';
+  const n = +iso.slice(0, 4) - +e.date.slice(0, 4); return n > 0 ? ' (' + n + ')' : '';
+}
 function filterChips(cur, attr) {
   const p = people();
   return [['all', 'Alle'], ['a', p.a], ['b', p.b]].map(([k, l]) =>
     `<button class="chipbtn ${k !== 'all' ? whoClass(k) : ''}" ${attr}="${k}" aria-pressed="${cur === k}">${k !== 'all' ? `<b class="ini">${esc(whoIni(k))}</b>` : ''}${esc(l)}</button>`).join('');
 }
 function evItem(e, iso) {
-  const cat = catOf(e);
+  const c = catOf(e);
   const rep = e.repeat && e.repeat !== 'none' ? ' · ' + REPEAT_LABEL[e.repeat] : '';
-  const multi = e.repeat === 'none' && e.endDate && e.endDate > e.date ? ' · bis ' + fmtShort(e.endDate) : '';
-  let age = '';
-  if (cat === 'geburtstag' && e.repeat === 'yearly' && iso) { const n = +iso.slice(0, 4) - +e.date.slice(0, 4); if (n > 0) age = ' (' + n + ')'; }
+  let multi = '';
+  if (spanOf(e)) {
+    const s = (iso && occStart(e, iso)) || e.date, end = isoOf(addDays(parse(s), spanOf(e)));
+    multi = ' · ' + wdShort(s) + ' ' + fmtShort(s) + ' – ' + wdShort(end) + ' ' + fmtShort(end);
+  }
   const bell = e.reminders && e.reminders.length ? ' · 🔔' : '';
-  return `<li><button class="item k-${cat} ${whoClass(e.who)}" data-ev="${esc(e.id)}"><span class="bar"></span><span>
-    <div class="tt"><b class="ini">${esc(whoIni(e.who))}</b>${esc(e.title)}${esc(age)}</div>
-    <div class="meta">${esc(CAT_LABEL[cat])} · ${esc(timeLabel(e))} · ${esc(whoName(e.who))}${esc(rep)}${esc(multi)}${bell}</div>
+  return `<li><button class="item" style="${catStyle(c)}" data-ev="${esc(e.id)}"><span class="bar"></span><span>
+    <div class="tt"><b class="ini ${whoClass(e.who)}">${esc(whoIni(e.who))}</b>${esc(e.title)}${esc(ageOf(e, iso))}</div>
+    <div class="meta">${esc(c.name)} · ${esc(timeLabel(e))}${esc(multi)} · ${esc(whoName(e.who))}${esc(rep)}${bell}</div>
     ${e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span></button></li>`;
 }
+
+// Alles, was in einer Woche als Balken erscheint: Ferien, Feiertage, Termine (mehrtägige durchgehend)
+function weekBars(days, f) {
+  const items = [];
+  // Ferien: zusammenhängende Stücke
+  for (let i = 0; i < 7; i++) {
+    const fe = ferienOn(days[i]); if (!fe) continue;
+    let b = i; while (b < 6 && ferienOn(days[b + 1])?.[0] === fe[0]) b++;
+    items.push({ kind: 'fe', a: i, b, title: fe[2], cl: days[i] > fe[0], cr: days[b] < fe[1] });
+    i = b;
+  }
+  days.forEach((iso, i) => { const h = holidayOn(iso); if (h) items.push({ kind: 'hol', a: i, b: i, title: h.replace(' (TH)', '') }); });
+  const evs = [];
+  for (const e of state.events) {
+    if (!visible(e, f)) continue;
+    const seen = {};
+    days.forEach((iso, i) => {
+      const s = occStart(e, iso); if (!s) return;
+      if (seen[s]) { seen[s].b = i; return; }
+      const end = isoOf(addDays(parse(s), spanOf(e)));
+      seen[s] = { kind: 'ev', e, a: i, b: i, s, cl: s < iso, end };
+      evs.push(seen[s]);
+    });
+  }
+  for (const it of evs) it.cr = it.end > days[it.b];
+  evs.sort((x, y) => (y.b - y.a) - (x.b - x.a) || evOrder(x.e, y.e));
+  return items.concat(evs);
+}
+function placeBars(items, max) {
+  const lanes = [], more = Array(7).fill(0);
+  for (const it of items) {
+    let l = 0;
+    while (l < lanes.length && lanes[l].slice(it.a, it.b + 1).some(Boolean)) l++;
+    if (l >= max) { it.lane = -1; for (let i = it.a; i <= it.b; i++) more[i]++; continue; }
+    if (!lanes[l]) lanes[l] = Array(7).fill(false);
+    for (let i = it.a; i <= it.b; i++) lanes[l][i] = true;
+    it.lane = l;
+  }
+  return { used: lanes.length, more };
+}
+const narrow = matchMedia('(max-width: 600px)');
+narrow.addEventListener('change', () => { if (state.view === 'kalender') render(); });
 
 function renderCal() {
   const v = $('#view');
   if (!$('#grid', v)) {
     v.innerHTML = `<section class="cal-layout">
-      <div class="panel">
+      <div class="panel cal-panel">
         <div class="cal-head"><h2><button class="month-btn" id="month-label" aria-label="Monat wählen"></button><input type="month" class="month-pick" id="month-pick" tabindex="-1" aria-hidden="true"></h2>
-          <div class="cal-nav"><button class="btn icon" id="prev" aria-label="Vorheriger Monat">‹</button><button class="btn" id="today-btn">Heute</button><button class="btn icon" id="next" aria-label="Nächster Monat">›</button><button class="btn primary" id="add-ev">+ Termin</button></div></div>
+          <div class="cal-nav"><button class="btn icon" id="prev" aria-label="Vorheriger Monat">‹</button><button class="btn" id="today-btn">Heute</button><button class="btn icon" id="next" aria-label="Nächster Monat">›</button><button class="btn primary desk" id="add-ev">+ Termin</button></div></div>
         <div class="filters" id="filters"></div>
-        <div class="grid" id="grid"></div>
-        <ul class="month-notes" id="month-notes"></ul>
-        <div class="cats">${CATS.map(([k, l]) => `<span class="k-${k}"><i class="sw"></i>${esc(l)}</span>`).join('')}<span><i class="sw fe"></i>Schulferien Thüringen</span></div>
+        <div class="mgrid" id="grid"></div>
+        <div class="cats" id="cat-legend"></div>
       </div>
       <aside class="side">
         <div class="panel"><div class="side-head"><h3 id="day-label"></h3><button class="btn" id="add-ev-day">+ Termin</button></div>
-          <div class="hol" id="day-hol" style="font-size:.8rem;white-space:normal"></div><ul class="agenda" id="day-list"></ul></div>
+          <div class="hol" id="day-hol"></div><ul class="agenda" id="day-list"></ul></div>
         <div class="panel"><div class="side-head"><h3>Nächste 14 Tage</h3></div><ul class="agenda" id="upcoming"></ul></div>
-      </aside></section>`;
+      </aside></section>
+      <button class="fab" id="fab" aria-label="Termin hinzufügen">+</button>`;
     $('#prev').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() - 1, 1); render(); };
     $('#next').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + 1, 1); render(); };
     $('#today-btn').onclick = () => { const n = new Date(); state.cursor = new Date(n.getFullYear(), n.getMonth(), 1); state.selected = todayIso(); render(); };
@@ -289,8 +351,10 @@ function renderCal() {
     }, { passive: true });
     $('#add-ev').onclick = () => openEvent(null, state.selected);
     $('#add-ev-day').onclick = () => openEvent(null, state.selected);
+    $('#fab').onclick = () => openEvent(null, state.selected);
     $('#filters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { state.filter = b.dataset.f; render(); } };
     $('#grid').onclick = (e) => {
+      if (e.target.closest('[data-ev]')) return;
       const b = e.target.closest('[data-date]'); if (!b) return;
       if (state.selected === b.dataset.date && matchMedia('(min-width: 901px)').matches) { openEvent(null, b.dataset.date); return; }
       state.selected = b.dataset.date;
@@ -306,36 +370,46 @@ function renderCal() {
   $('#filters').innerHTML = filterChips(state.filter, 'data-f');
   const offset = (c.getDay() + 6) % 7, dim = new Date(y, m + 1, 0).getDate();
   const weeks = Math.ceil((offset + dim) / 7), start = addDays(c, -offset), t = todayIso();
-  let h = `<div class="gh kwh">KW</div>` + WD.map((w) => `<div class="gh">${w}</div>`).join('');
+  const max = narrow.matches ? 4 : 5;
+  let h = `<div class="mhead"><span class="kwh">KW</span>${WD.map((w) => `<span>${w}</span>`).join('')}</div>`;
   for (let w = 0; w < weeks; w++) {
-    h += `<div class="kw">${isoWeek(addDays(start, w * 7))}</div>`;
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(start, w * 7 + i), iso = isoOf(d), evs = eventsOn(iso, state.filter), hol = holidayOn(iso), fe = ferienOn(iso);
-      const cls = ['day', d.getMonth() !== m ? 'out' : '', iso === t ? 'today' : '', iso === state.selected ? 'sel' : '', i >= 5 || hol ? 'we' : '', hol ? 'hl' : '', fe ? 'fe' : ''].join(' ');
-      const label = fmtDay(iso) + (hol ? ', ' + hol : '') + (fe ? ', ' + fe[2] : '') + (evs.length ? ', ' + evs.length + ' Termin' + (evs.length > 1 ? 'e' : '') : '');
-      const feLabel = fe && (iso === fe[0] || i === 0 || d.getDate() === 1) ? `<span class="fer">${esc(fe[2])}</span>` : '';
-      h += `<button class="${cls}" data-date="${iso}" aria-label="${esc(label)}"><span class="n">${d.getDate()}</span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${feLabel}<span class="evs">` +
-        evs.slice(0, 3).map((e) => `<span class="ev k-${catOf(e)} ${whoClass(e.who)}"><b class="ini">${esc(whoIni(e.who))}</b><span class="t">${e.allDay || !e.start ? '' : esc(e.start) + ' '}${esc(e.title)}</span></span>`).join('') +
-        (evs.length > 3 ? `<span class="more">+${evs.length - 3} weitere</span>` : '') + `</span></button>`;
+    const ws = addDays(start, w * 7), days = [...Array(7)].map((_, i) => isoOf(addDays(ws, i)));
+    const items = weekBars(days, state.filter), { used, more } = placeBars(items, max);
+    const hasMore = more.some(Boolean);
+    let row = `<div class="wk" style="grid-template-rows:var(--dh) repeat(${used}, var(--lh)) minmax(${hasMore ? 'var(--mh)' : '0'}, 1fr)"><span class="kw">${isoWeek(ws)}</span>`;
+    days.forEach((iso, i) => {
+      const d = parse(iso), hol = holidayOn(iso), evs = eventsOn(iso, state.filter);
+      const cls = ['day', d.getMonth() !== m ? 'out' : '', iso === t ? 'today' : '', iso === state.selected ? 'sel' : '', i >= 5 ? 'we' : '', hol ? 'hl' : ''].join(' ');
+      const label = fmtDay(iso) + (hol ? ', ' + hol : '') + (evs.length ? ', ' + evs.length + ' Termin' + (evs.length > 1 ? 'e' : '') : '');
+      row += `<button class="${cls}" style="grid-column:${i + 2}" data-date="${iso}" aria-label="${esc(label)}"><span class="n">${d.getDate()}</span></button>`;
+    });
+    for (const it of items) {
+      if (it.lane < 0) continue;
+      const pos = `grid-column:${it.a + 2} / span ${it.b - it.a + 1};grid-row:${it.lane + 2}`;
+      const ends = (it.cl ? ' cl' : '') + (it.cr ? ' cr' : '');
+      if (it.kind === 'fe') row += `<span class="bar fe${ends}" style="${pos}" aria-hidden="true"><span class="bt">${esc(it.title)}</span></span>`;
+      else if (it.kind === 'hol') row += `<span class="bar hb" style="${pos}" aria-hidden="true"><span class="bt">${esc(it.title)}</span></span>`;
+      else {
+        const e = it.e, time = e.allDay || !e.start || it.cl ? '' : `<span class="tm">${esc(e.start)}</span>`;
+        const ini = e.who === 'both' ? '' : `<b class="bi">${esc(whoIni(e.who))}</b>`;
+        row += `<button class="bar${ends}" style="${pos};${catStyle(catOf(e))}" data-ev="${esc(e.id)}" aria-label="${esc(e.title + ', ' + whoName(e.who))}">${ini}${time}<span class="bt">${esc(e.title)}${esc(ageOf(e, it.s))}</span></button>`;
+      }
     }
+    more.forEach((n, i) => { if (n) row += `<span class="more" style="grid-column:${i + 2};grid-row:${used + 2}">+${n}</span>`; });
+    h += row + '</div>';
   }
   $('#grid').innerHTML = h;
-  // Feiertage und Ferien dieses Monats als Liste
-  const notes = [], seenFe = new Set();
-  for (let day = 1; day <= dim; day++) {
-    const iso = isoOf(new Date(y, m, day)), hol = holidayOn(iso), fe = ferienOn(iso);
-    if (hol) notes.push(`<li><span class="d">${fmtShort(iso)}</span><span class="h">${esc(hol)}</span></li>`);
-    if (fe && !seenFe.has(fe[0])) { seenFe.add(fe[0]); notes.push(`<li><span class="d">${fmtShort(fe[0])}${fe[1] !== fe[0] ? '–' + fmtShort(fe[1]) : ''}</span><span class="fz">${esc(fe[2])} (Thüringen)</span></li>`); }
-  }
-  $('#month-notes').innerHTML = notes.join('');
-  $('#month-notes').hidden = !notes.length;
+  $('#cat-legend').innerHTML = cats().map((k) => `<span style="${catStyle(k)}"><i class="sw"></i>${esc(k.name)}</span>`).join('') +
+    `<span><i class="sw hb"></i>Feiertag</span><span><i class="sw fe"></i>Schulferien Thüringen</span>`;
   const s = state.selected, sev = eventsOn(s, state.filter), sfe = ferienOn(s);
   $('#day-label').textContent = s === t ? 'Heute, ' + fmtDay(s).split(', ')[1] : fmtDay(s);
   $('#day-hol').textContent = [holidayOn(s) ? 'Feiertag: ' + holidayOn(s) : '', sfe ? sfe[2] + ' (' + fmtShort(sfe[0]) + (sfe[1] !== sfe[0] ? '–' + fmtShort(sfe[1]) : '') + ')' : ''].filter(Boolean).join(' · ');
   $('#day-list').innerHTML = sev.length ? sev.map((e) => evItem(e, s)).join('') : `<li class="empty">Keine Termine an diesem Tag. Mit „+ Termin“ legst du einen an.</li>`;
   let up = '';
   for (let i = 0; i < 14; i++) {
-    const iso = isoOf(addDays(new Date(), i)), evs = eventsOn(iso, state.filter);
+    const iso = isoOf(addDays(new Date(), i));
+    // Mehrtägige nur am ersten Tag zeigen (oder heute, wenn sie schon laufen)
+    const evs = eventsOn(iso, state.filter).filter((e) => i === 0 || occStart(e, iso) === iso);
     if (!evs.length) continue;
     up += `<li class="daygroup">${i === 0 ? 'Heute' : i === 1 ? 'Morgen' : esc(fmtDay(iso))}</li>` + evs.map((e) => evItem(e, iso)).join('');
   }
@@ -351,7 +425,8 @@ function eventDialogHtml() {
       <div class="f"><span class="label">Art</span><div class="seg cat" id="ev-cat"></div></div>
       <div class="f"><span class="label">Für wen</span><div class="seg" id="ev-who"></div></div>
       <div class="f2"><div class="f"><label class="label" for="ev-date">Datum</label><input class="field" id="ev-date" type="date" required></div>
-        <div class="f"><label class="label" for="ev-enddate">Bis (mehrtägig)</label><input class="field" id="ev-enddate" type="date"></div></div>
+        <div class="f"><label class="label" for="ev-enddate">Bis (optional)</label><input class="field" id="ev-enddate" type="date"></div></div>
+      <p class="hint" id="ev-span-hint" hidden>Der ganze Zeitraum wird wiederholt, z. B. Do–Di alle 2 Wochen.</p>
       <label class="check"><input type="checkbox" id="ev-allday"> Ganztägig</label>
       <div class="f2" id="ev-times"><div class="f"><label class="label" for="ev-start">Von</label><input class="field" id="ev-start" type="time"></div>
         <div class="f"><label class="label" for="ev-end">Bis</label><input class="field" id="ev-end" type="time"></div></div>
@@ -378,7 +453,8 @@ function openEvent(id, date) {
   editing = e ? e.id : null; delArmed = false;
   $('#ev-h').textContent = e ? 'Termin bearbeiten' : 'Neuer Termin';
   $('#ev-title').value = e ? e.title : '';
-  $('#ev-cat').innerHTML = CATS.map(([k, l]) => `<label class="k-${k}"><input type="radio" name="ev-cat" value="${k}" ${(e ? catOf(e) : 'termin') === k ? 'checked' : ''}><i class="sw"></i>${l}</label>`).join('');
+  const curCat = e ? catOf(e).key : cats()[0].key;
+  $('#ev-cat').innerHTML = cats().map((k) => `<label style="${catStyle(k)}"><input type="radio" name="ev-cat" value="${esc(k.key)}" ${curCat === k.key ? 'checked' : ''}><i class="sw"></i>${esc(k.name)}</label>`).join('');
   $('#ev-who').innerHTML = ['a', 'b', 'both'].map((w) => `<label class="${whoClass(w)}"><input type="radio" name="ev-who" value="${w}" ${(e ? e.who : 'both') === w ? 'checked' : ''}><b class="ini">${esc(whoIni(w))}</b>${esc(whoName(w))}</label>`).join('');
   $('#ev-date').value = e ? e.date : date || state.selected;
   $('#ev-enddate').value = e?.endDate || '';
@@ -399,13 +475,13 @@ function syncForm() {
   const rep = $('#ev-repeat').value;
   $('#ev-times').hidden = $('#ev-allday').checked;
   $('#ev-until-wrap').hidden = rep === 'none';
-  $('#ev-enddate').disabled = rep !== 'none';
-  if (rep !== 'none') $('#ev-enddate').value = '';
+  $('#ev-span-hint').hidden = rep === 'none' || !($('#ev-enddate').value > $('#ev-date').value);
 }
 const closeEvent = () => { $('#ev-overlay').hidden = true; editing = null; };
 function wireEventDialog() {
   $('#ev-allday').onchange = () => { const cur = remSelected(); remSeg(cur.length ? cur : [0]); syncForm(); };
   $('#ev-repeat').onchange = syncForm;
+  $('#ev-enddate').onchange = syncForm; $('#ev-date').onchange = syncForm;
   $('#ev-cancel').onclick = closeEvent;
   $('#ev-overlay').onclick = (e) => { if (e.target.id === 'ev-overlay') closeEvent(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#ev-overlay') && !$('#ev-overlay').hidden) closeEvent(); });
@@ -427,11 +503,11 @@ function wireEventDialog() {
     const title = $('#ev-title').value.trim(), date = $('#ev-date').value;
     if (!title || !date) return;
     const allDay = $('#ev-allday').checked, repeat = $('#ev-repeat').value;
-    let endDate = $('#ev-enddate').value; if (repeat !== 'none' || !endDate || endDate <= date) endDate = '';
+    let endDate = $('#ev-enddate').value; if (!endDate || endDate <= date) endDate = '';
     let until = repeat !== 'none' ? $('#ev-until').value : ''; if (until && until < date) until = '';
     const obj = {
       title, date, endDate, allDay, start: allDay ? '' : $('#ev-start').value, end: allDay ? '' : $('#ev-end').value,
-      who: $('input[name="ev-who"]:checked')?.value || 'both', cat: $('input[name="ev-cat"]:checked')?.value || 'termin',
+      who: $('input[name="ev-who"]:checked')?.value || 'both', cat: $('input[name="ev-cat"]:checked')?.value || cats()[0].key,
       repeat, until, note: $('#ev-note').value.trim(), reminders: remSelected()
     };
     const btn = ev.submitter; if (btn) btn.disabled = true;
@@ -574,6 +650,15 @@ async function renderSettings() {
     <div class="panel"><h2>Erinnerungen auf diesem Handy</h2><div id="push-box"><p class="muted">Wird geprüft …</p></div></div>
     <div class="panel"><h2>Dein Name</h2>
       <form class="add-row" id="name-form"><input class="field grow" id="my-name" maxlength="30" value="${esc(me?.name || '')}" required aria-label="Dein Name"><button class="btn" type="submit">Speichern</button></form></div>
+    <div class="panel"><h2>Kategorien &amp; Farben</h2>
+      <p class="muted" style="margin:0">Name antippen zum Umbenennen, Farbfeld antippen zum Umfärben. Gilt für euch beide.</p>
+      <ul class="cat-list" id="cat-list">${cats().map((k) => `<li data-key="${esc(k.key)}">
+        <input type="color" class="cpick" value="${esc(k.color)}" aria-label="Farbe für ${esc(k.name)}">
+        <input class="field grow" maxlength="30" value="${esc(k.name)}" aria-label="Name der Kategorie">
+        <button class="x" data-cat-del aria-label="${esc(k.name)} löschen" ${cats().length < 2 ? 'disabled' : ''}>×</button></li>`).join('')}</ul>
+      <form class="add-row" id="cat-form"><input type="color" class="cpick" id="cat-color" value="${SWATCHES[cats().length % SWATCHES.length]}" aria-label="Farbe">
+        <input class="field grow" id="cat-name" maxlength="30" placeholder="Neue Kategorie, z. B. Kita" required aria-label="Neue Kategorie"><button class="btn" type="submit">Hinzufügen</button></form>
+      <p class="err" id="cat-err"></p></div>
     <div class="panel"><h2>Familie</h2>
       ${partner ? `<p style="margin:0">Ihr seid zu zweit: <b>${esc(me?.name)}</b> und <b>${esc(partner.name)}</b>.</p>`
         : `<p style="margin:0">Dein Partner tritt mit diesem Code bei. Er legt in der App ein eigenes Konto an und wählt „Mit Einladungscode beitreten“.</p>
@@ -590,8 +675,56 @@ async function renderSettings() {
     if (error) setError(errText(error)); else reload('members');
   };
   $('#logout').onclick = () => sb.auth.signOut();
+  wireCats();
   drawPush();
 }
+// Kategorien bearbeiten
+async function catWrite(fn) {
+  $('#cat-err').textContent = '';
+  if (state.demo) { render(); return; }
+  const { error } = await fn();
+  if (error) $('#cat-err').textContent = errText(error);
+  reload('categories');
+}
+function wireCats() {
+  if (!state.cats.length && !state.demo) {
+    $('#cat-err').textContent = 'Die Kategorien sind noch nicht in der Datenbank. Bitte App neu laden.';
+  }
+  const list = $('#cat-list');
+  list.addEventListener('change', (e) => {
+    const li = e.target.closest('[data-key]'); if (!li) return;
+    const c = state.cats.find((x) => x.key === li.dataset.key) || cats().find((x) => x.key === li.dataset.key); if (!c) return;
+    if (e.target.type === 'color') c.color = e.target.value;
+    else { const n = e.target.value.trim(); if (!n) { e.target.value = c.name; return; } c.name = n; }
+    catWrite(() => sb.from('categories').update({ name: c.name, color: c.color }).eq('key', c.key));
+  });
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cat-del]'); if (!b) return;
+    const key = b.closest('[data-key]').dataset.key, c = cats().find((x) => x.key === key);
+    const rest = cats().filter((x) => x.key !== key); if (!rest.length) return;
+    const n = state.events.filter((x) => x.cat === key).length;
+    if (b.dataset.armed !== '1') {
+      b.dataset.armed = '1'; b.textContent = 'Löschen?'; b.classList.add('armed');
+      $('#cat-err').textContent = n ? `${n} Termin${n > 1 ? 'e' : ''} mit „${c.name}“ bekommen dann „${rest[0].name}“.` : '';
+      return;
+    }
+    state.cats = state.cats.filter((x) => x.key !== key);
+    for (const ev of state.events) if (ev.cat === key) ev.cat = rest[0].key;
+    catWrite(async () => {
+      const r = await sb.from('events').update({ cat: rest[0].key }).eq('cat', key);
+      if (r.error) return r;
+      return sb.from('categories').delete().eq('key', key);
+    });
+  });
+  $('#cat-form').onsubmit = (e) => {
+    e.preventDefault();
+    const name = $('#cat-name').value.trim(); if (!name) return;
+    const row = { key: 'k' + Date.now().toString(36), name, color: $('#cat-color').value, sort: Math.max(0, ...cats().map((x) => x.sort || 0)) + 1 };
+    state.cats = cats().concat(row);
+    catWrite(() => sb.from('categories').insert(row));
+  };
+}
+
 async function drawPush() {
   const box = $('#push-box'); if (!box) return;
   const st = await pushStatus();
@@ -629,8 +762,12 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo')) {
   state.events = [
     { id: '1', title: 'Zahnarzt', date: t, endDate: '', allDay: false, start: '09:30', end: '10:15', who: 'a', cat: 'arzt', repeat: 'none', until: '', note: '', reminders: [60] },
     { id: '2', title: 'Oma', date: '1950-' + t.slice(5), endDate: '', allDay: true, start: '', end: '', who: 'both', cat: 'geburtstag', repeat: 'yearly', until: '', note: '', reminders: [0] },
-    { id: '3', title: 'Spätdienst', date: t, endDate: '', allDay: false, start: '14:00', end: '22:00', who: 'b', cat: 'arbeit', repeat: 'weekly', until: '', note: '', reminders: [] }
+    { id: '3', title: 'Spätdienst', date: t, endDate: '', allDay: false, start: '14:00', end: '22:00', who: 'b', cat: 'arbeit', repeat: 'weekly', until: '', note: '', reminders: [] },
+    { id: '4', title: 'Ben frei', date: '2026-11-05', endDate: '2026-11-10', allDay: true, start: '', end: '', who: 'b', cat: 'freizeit', repeat: 'biweekly', until: '', note: '', reminders: [] },
+    { id: '5', title: 'Elternabend Kita', date: isoOf(addDays(new Date(), 3)), endDate: '', allDay: false, start: '19:00', end: '', who: 'both', cat: 'termin', repeat: 'none', until: '', note: '', reminders: [] },
+    { id: '6', title: 'Besuch Schwiegereltern', date: isoOf(addDays(new Date(), 8)), endDate: isoOf(addDays(new Date(), 10)), allDay: true, start: '', end: '', who: 'both', cat: 'besuch', repeat: 'none', until: '', note: '', reminders: [] }
   ];
+  state.cats = DEFAULT_CATS.map((c) => ({ ...c }));
   state.shopping = [{ id: 's1', text: 'Milch', done: false, created_at: '1' }];
   state.todos = [{ id: 't1', text: 'Kita-Anmeldung', who: 'both', due: t, done: false, created_at: '1' }];
   budgetState.config = { cats: [{ n: 'Lebensmittel', b: 400, c: '#3d8b5a' }, { n: 'Freizeit', b: 60, c: '#5aa39a' }, { n: 'Online', b: 0, c: '#56657a' }], frei: 460, note: '' };

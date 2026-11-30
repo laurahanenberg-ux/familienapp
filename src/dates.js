@@ -61,10 +61,28 @@ const FERIEN = [
 export const ferienOn = (iso) => FERIEN.find((f) => iso >= f[0] && iso <= f[1]) || null;
 
 // ---------- Wiederholungen ----------
+// Dauer in Tagen (0 = eintägig)
+export const spanOf = (ev) => (ev.endDate && ev.endDate > ev.date ? daysBetween(ev.date, ev.endDate) : 0);
+
+// Liegt am Tag iso irgendein Vorkommen dieses Termins (auch mehrtägig, auch wiederholt)?
 export function occursOn(ev, iso) {
+  return occStart(ev, iso) !== null;
+}
+// Startdatum des Vorkommens, das am Tag iso läuft (oder null)
+export function occStart(ev, iso) {
+  if (!ev.date || iso < ev.date) return null;
+  const dur = spanOf(ev);
+  for (let k = 0; k <= dur; k++) {
+    const s = k ? isoOf(addDays(parse(iso), -k)) : iso;
+    if (startsOn(ev, s)) return s;
+  }
+  return null;
+}
+// Beginnt an diesem Tag ein Vorkommen?
+export function startsOn(ev, iso) {
   if (!ev.date || iso < ev.date) return false;
   const r = ev.repeat || 'none';
-  if (r === 'none') return ev.endDate && ev.endDate > ev.date ? iso <= ev.endDate : iso === ev.date;
+  if (r === 'none') return iso === ev.date;
   if (ev.until && iso > ev.until) return false;
   const d = parse(iso), s = parse(ev.date);
   if (r === 'weekly') return d.getDay() === s.getDay();

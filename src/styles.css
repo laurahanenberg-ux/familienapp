@@ -88,44 +88,74 @@ textarea.field{resize:vertical;min-height:64px}
 .filters{display:flex;gap:6px;flex-wrap:wrap;padding:0 14px 10px}
 .chipbtn{border:1px solid var(--line);background:transparent;border-radius:20px;padding:4px 12px;font-size:.85rem;display:inline-flex;align-items:center;gap:6px}
 .chipbtn[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-.grid{display:grid;grid-template-columns:34px repeat(7,minmax(0,1fr));border-top:1px solid var(--line)}
-.gh{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:6px;font-weight:600}
-.kw{font-size:.7rem;color:var(--muted);padding:6px 4px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums;text-align:center}
-.day{border:0;border-top:1px solid var(--line);border-left:1px solid var(--line);background:transparent;text-align:left;padding:5px 5px 6px;min-height:96px;display:flex;flex-direction:column;gap:3px;min-width:0}
-.day.out{color:var(--muted);background:color-mix(in srgb, var(--surface-2) 45%, transparent)}
-.day.fe{background:color-mix(in srgb, var(--ferien) 11%, transparent)}
-.day.fe.out{background:color-mix(in srgb, var(--ferien) 6%, transparent)}
+/* Monatsraster: je Woche ein eigenes Raster; Tage liegen über die ganze Höhe, Balken darüber in "Bahnen" */
+.mgrid{--kw:28px;--dh:28px;--lh:20px;--mh:16px;--wh:112px;border-top:1px solid var(--line)}
+.mhead,.wk{display:grid;grid-template-columns:var(--kw) repeat(7,minmax(0,1fr))}
+.mhead span{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:6px;font-weight:600}
+.mhead .kwh{padding:6px 0;text-align:center}
+.wk{min-height:var(--wh);border-top:1px solid var(--line);row-gap:2px;padding-bottom:3px;position:relative}
+.wk .kw{grid-column:1;grid-row:1 / -1;font-size:.68rem;color:var(--muted);padding-top:7px;text-align:center;font-variant-numeric:tabular-nums}
+.day{grid-row:1 / -1;border:0;border-left:1px solid var(--line);background:transparent;padding:4px 4px 0;text-align:left;min-width:0;display:flex;align-items:flex-start;margin-bottom:-3px}
+.day.we{background:color-mix(in srgb, var(--surface-2) 55%, transparent)}
+.day.out{background:color-mix(in srgb, var(--surface-2) 80%, transparent)}
+.day.out .n{opacity:.45}
 .day.sel{box-shadow:inset 0 0 0 2px var(--accent)}
-.day .n{font-variant-numeric:tabular-nums;font-weight:600;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border-radius:12px;align-self:flex-start}
+.day .n{font-variant-numeric:tabular-nums;font-weight:600;font-size:.82rem;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;border-radius:11px}
 .day.today .n{background:var(--accent);color:var(--accent-fg)}
-.day.we .n{color:var(--muted)} .day.today.we .n{color:var(--accent-fg)}
-.hol{font-size:.68rem;color:var(--holiday);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
-.fer{font-size:.66rem;color:var(--ferien);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.evs{display:flex;flex-direction:column;gap:3px;min-width:0}
-.ev{display:flex;align-items:center;gap:4px;font-size:.74rem;line-height:1.25;border-radius:4px;padding:1px 4px 1px 3px;background:color-mix(in srgb, var(--k) 16%, transparent);border-left:3px solid var(--k);min-width:0}
-.ev .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ini{flex:none;font-size:.6rem;font-weight:700;line-height:1;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--c);color:var(--bg);display:inline-flex;align-items:center;justify-content:center}
-.more{font-size:.7rem;color:var(--muted)}
+.day.hl .n{color:var(--holiday)} .day.today.hl .n{color:var(--accent-fg)}
+.bar{border:0;margin:0 2px;padding:0 5px;border-radius:5px;min-width:0;display:flex;align-items:center;gap:4px;font-size:.74rem;line-height:1;font-weight:500;
+  background:var(--k);color:var(--ki);text-align:left;overflow:hidden;white-space:nowrap;position:relative;z-index:1}
+.bar.cl{margin-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.bar.cr{margin-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.bar .bt{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bar .tm{font-variant-numeric:tabular-nums;opacity:.85;font-weight:400;flex:none}
+.bar .bi{flex:none;font-size:.6rem;font-weight:700;background:rgba(255,255,255,.28);border-radius:4px;padding:2px 3px;line-height:1}
+.bar.hb{background:var(--holiday);color:var(--bg);pointer-events:none}
+.bar.fe{background:color-mix(in srgb, var(--ferien) 24%, transparent);color:var(--fg);pointer-events:none;font-weight:500}
+.wk .more{font-size:.68rem;color:var(--muted);font-weight:600;padding:1px 6px;pointer-events:none;z-index:1;align-self:start}
 .cats{display:flex;flex-wrap:wrap;gap:6px 12px;padding:10px 14px 12px;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}
 .cats span{display:inline-flex;align-items:center;gap:6px}
 .sw{width:10px;height:10px;border-radius:3px;background:var(--k);display:inline-block;flex:none}
+.sw.hb{background:var(--holiday)}
 .sw.fe{background:color-mix(in srgb, var(--ferien) 30%, transparent);border:1px solid var(--ferien)}
-@media (max-width:600px){
-  .grid{grid-template-columns:0 repeat(7,minmax(0,1fr))}
-  .kw,.gh.kwh{visibility:hidden;padding:0;font-size:0}
-  .day{min-height:58px;padding:3px}
-  .hol,.fer,.ev .t,.ev .ini,.more{display:none}
-  .evs{flex-direction:row;flex-wrap:wrap;gap:3px}
-  .ev{padding:0;border:0;width:8px;height:8px;border-radius:50%;background:var(--k)}
-  /* Feiertag: Zahl in Feiertagsfarbe mit Ring; Ferien: kräftigere Fläche mit Linie unten */
-  .day.hl .n{color:var(--holiday);box-shadow:inset 0 0 0 1.5px var(--holiday)}
-  .day.today.hl .n{color:var(--accent-fg)}
-  .day.fe{background:color-mix(in srgb, var(--ferien) 18%, transparent);box-shadow:inset 0 -3px 0 var(--ferien)}
-  .day.fe.sel{box-shadow:inset 0 0 0 2px var(--accent), inset 0 -3px 0 var(--ferien)}
-  .cal-head{padding:10px 10px 8px}
-  .cal-nav .btn.icon{padding:9px 15px;font-size:1.1rem}
-  .cal-head h2{font-size:1.15rem}
+.ini{flex:none;font-size:.6rem;font-weight:700;line-height:1;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--c);color:var(--bg);display:inline-flex;align-items:center;justify-content:center}
+.fab{display:none}
+@media (max-width:760px){
+  /* Kalender auf dem Handy: ohne große Kopfzeile, Raster randlos, "+" unten rechts */
+  body[data-view="kalender"] .top > div:first-child{display:none!important}
+  .cal-head{flex-wrap:nowrap}
+  .cal-nav{gap:4px}
+  body[data-view="kalender"] .wrap{padding-top:calc(6px + env(safe-area-inset-top, 0px))}
+  .cal-panel{border-radius:10px}
+  .btn.desk{display:none}
+  .fab{display:flex;position:fixed;right:max(16px, env(safe-area-inset-right, 0px));bottom:calc(76px + env(safe-area-inset-bottom, 0px));z-index:21;
+    width:56px;height:56px;border-radius:18px;border:0;background:var(--accent);color:var(--accent-fg);font-size:1.9rem;line-height:1;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 }
+@media (max-width:600px){
+  .mgrid{--kw:20px;--dh:24px;--lh:17px;--mh:14px;--wh:92px}
+  .mhead span{padding:5px 2px;text-align:center;letter-spacing:0}
+  .mhead .kwh{font-size:.55rem}
+  .wk .kw{font-size:.55rem;padding-top:6px}
+  .day{padding:2px 0 0;justify-content:center}
+  .day .n{font-size:.78rem;min-width:20px;height:20px}
+  .bar{font-size:.64rem;padding:0 3px;margin:0 1px;border-radius:3px}
+  .bar .tm,.bar .bi{display:none}
+  .wk .more{font-size:.6rem;padding:0 3px}
+  .cats{display:none}
+  .filters{padding:0 10px 8px}
+  .cal-head{padding:10px 10px 8px}
+  .cal-nav .btn{padding:8px 10px}
+  .cal-nav .btn.icon{padding:8px 13px;font-size:1.1rem}
+  .cal-head h2{font-size:1.1rem;white-space:nowrap}
+}
+/* Kategorien in den Einstellungen */
+.cat-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.cat-list li{display:flex;gap:8px;align-items:center}
+.cat-list .field{flex:1}
+#day-hol{font-size:.8rem;color:var(--holiday);font-weight:500}
+#day-hol:empty{display:none}
+.cpick{flex:none;width:40px;height:38px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--surface);cursor:pointer}
+.x.armed{width:auto;padding:0 8px;color:var(--warn);font-size:.8rem;border-color:var(--warn)}
 .side{display:flex;flex-direction:column;gap:16px}
 .side .panel{padding:14px;display:flex;flex-direction:column;gap:10px}
 .side-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
