@@ -1,0 +1,17 @@
+-- Startet den Erinnerungsdienst alle 5 Minuten.
+-- Im Supabase-SQL-Editor ausführen, nachdem PROJEKT-REF und CRON_SECRET ersetzt wurden.
+-- (Diese Datei mit echten Werten NICHT ins Git-Repository legen.)
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+select cron.schedule(
+  'send-reminders',
+  '*/5 * * * *',
+  $$
+  select net.http_post(
+    url := 'https://PROJEKT-REF.supabase.co/functions/v1/send-reminders',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer CRON_SECRET'),
+    body := '{}'::jsonb
+  );
+  $$
+);
