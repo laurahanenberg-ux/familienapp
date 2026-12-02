@@ -216,9 +216,11 @@ function renderShell() {
     <div class="banner warn" id="banner" hidden></div>
     <main id="view"></main>
   </div>
-  ${eventDialogHtml()}`;
+  ${eventDialogHtml()}${todoDialogHtml()}`;
   $('#tabs').onclick = (e) => { const b = e.target.closest('[data-view]'); if (b) { location.hash = b.dataset.view; } };
-  wireEventDialog();
+  wireEventDialog(); wireTodoDialog();
+  // ✎ in der Aufgabenliste und Aufgaben im Kalender öffnen den Bearbeiten-Dialog
+  app.addEventListener('click', (e) => { const b = e.target.closest('[data-todo]'); if (b) { e.preventDefault(); openTodo(b.dataset.todo); } });
 }
 
 function render() {
@@ -293,6 +295,7 @@ function weekBars(days, f) {
   }
   for (const it of evs) it.cr = it.end > days[it.b];
   evs.sort((x, y) => (y.b - y.a) - (x.b - x.a) || evOrder(x.e, y.e));
+  days.forEach((iso, i) => { for (const x of todosOn(iso, f)) evs.push({ kind: 'todo', x, a: i, b: i }); });
   return items.concat(evs);
 }
 function placeBars(items, max) {
@@ -389,6 +392,10 @@ function renderCal() {
       const ends = (it.cl ? ' cl' : '') + (it.cr ? ' cr' : '');
       if (it.kind === 'fe') row += `<span class="bar fe${ends}" style="${pos}" aria-hidden="true"><span class="bt">${esc(it.title)}</span></span>`;
       else if (it.kind === 'hol') row += `<span class="bar hb" style="${pos}" aria-hidden="true"><span class="bt">${esc(it.title)}</span></span>`;
+      else if (it.kind === 'todo') {
+        const x = it.x, time = x.remind_time ? `<span class="tm">${esc(hhmm(x.remind_time))}</span>` : '';
+        row += `<button class="bar td ${whoClass(x.who)}${x.done ? ' done' : ''}" style="${pos}" data-todo="${esc(x.id)}" aria-label="${esc('Aufgabe: ' + x.text)}"><span class="ck">${x.done ? '☑' : '☐'}</span>${time}<span class="bt">${esc(x.text)}</span></button>`;
+      }
       else {
         const e = it.e, time = e.allDay || !e.start || it.cl ? '' : `<span class="tm">${esc(e.start)}</span>`;
         const ini = e.who === 'both' ? '' : `<b class="bi">${esc(whoIni(e.who))}</b>`;
@@ -404,14 +411,16 @@ function renderCal() {
   const s = state.selected, sev = eventsOn(s, state.filter), sfe = ferienOn(s);
   $('#day-label').textContent = s === t ? 'Heute, ' + fmtDay(s).split(', ')[1] : fmtDay(s);
   $('#day-hol').textContent = [holidayOn(s) ? 'Feiertag: ' + holidayOn(s) : '', sfe ? sfe[2] + ' (' + fmtShort(sfe[0]) + (sfe[1] !== sfe[0] ? '–' + fmtShort(sfe[1]) : '') + ')' : ''].filter(Boolean).join(' · ');
-  $('#day-list').innerHTML = sev.length ? sev.map((e) => evItem(e, s)).join('') : `<li class="empty">Keine Termine an diesem Tag. Mit „+ Termin“ legst du einen an.</li>`;
+  const std = todosOn(s, state.filter);
+  $('#day-list').innerHTML = sev.length || std.length ? sev.map((e) => evItem(e, s)).join('') + std.map(todoItem).join('') : `<li class="empty">Keine Termine an diesem Tag. Mit „+ Termin“ legst du einen an.</li>`;
   let up = '';
   for (let i = 0; i < 14; i++) {
     const iso = isoOf(addDays(new Date(), i));
     // Mehrtägige nur am ersten Tag zeigen (oder heute, wenn sie schon laufen)
     const evs = eventsOn(iso, state.filter).filter((e) => i === 0 || occStart(e, iso) === iso);
-    if (!evs.length) continue;
-    up += `<li class="daygroup">${i === 0 ? 'Heute' : i === 1 ? 'Morgen' : esc(fmtDay(iso))}</li>` + evs.map((e) => evItem(e, iso)).join('');
+    const tds = todosOn(iso, state.filter).filter((x) => !x.done);
+    if (!evs.length && !tds.length) continue;
+    up += `<li class="daygroup">${i === 0 ? 'Heute' : i === 1 ? 'Morgen' : esc(fmtDay(iso))}</li>` + evs.map((e) => evItem(e, iso)).join('') + tds.map(todoItem).join('');
   }
   $('#upcoming').innerHTML = up || `<li class="empty">${state.loaded ? 'In den nächsten zwei Wochen steht nichts an.' : 'Termine werden geladen …'}</li>`;
 }
@@ -581,20 +590,29 @@ function renderTodo() {
   if (!$('#todo-open', v)) {
     v.innerHTML = `<section class="list-wrap">
       <div class="panel"><h2>Aufgaben</h2>
-        <form class="add-row" id="todo-form">
-          <input class="field grow" id="todo-input" placeholder="z. B. Kita-Anmeldung abgeben" autocomplete="off" maxlength="200" aria-label="Neue Aufgabe">
-          <select class="field" id="todo-who" aria-label="Wer"></select>
-          <input class="field" type="date" id="todo-due" aria-label="Fällig am">
-          <button class="btn primary" type="submit">Hinzufügen</button></form>
-        <p class="hint">Aufgaben mit Datum erinnern am Fälligkeitstag um 8 Uhr.</p>
+        <form class="todo-form" id="todo-form">
+          <div class="add-row">
+            <input class="field grow" id="todo-input" placeholder="z. B. Kita-Anmeldung abgeben" autocomplete="off" maxlength="200" aria-label="Neue Aufgabe">
+            <select class="field" id="todo-who" aria-label="Für wen"></select></div>
+          <div class="add-row">
+            <input class="field" type="date" id="todo-due" aria-label="Datum">
+            <input class="field" type="time" id="todo-time" aria-label="Uhrzeit">
+            <label class="check"><input type="checkbox" id="todo-remind" checked> Erinnern</label>
+            <label class="check"><input type="checkbox" id="todo-cal"> Im Kalender zeigen</label>
+            <button class="btn primary" type="submit">Hinzufügen</button></div>
+        </form>
+        <p class="hint">Mit Datum erinnert die App an dem Tag zur gewählten Uhrzeit, ohne Uhrzeit um 8 Uhr. Mit ✎ änderst du eine Aufgabe später.</p>
         <div class="filters" id="todo-filters" style="padding:0"></div>
         <ul class="rows" id="todo-open"></ul></div>
       <div class="panel" id="todo-done-panel" hidden><div class="side-head"><span class="label">Erledigt</span><button class="btn" id="todo-clear">Erledigte entfernen</button></div><ul class="rows" id="todo-done"></ul></div>
     </section>`;
     $('#todo-form').onsubmit = async (e) => {
       e.preventDefault(); const text = $('#todo-input').value.trim(); if (!text) return;
-      const row = { text, who: $('#todo-who').value || 'both', due: $('#todo-due').value || null };
-      $('#todo-input').value = ''; $('#todo-due').value = '';
+      const due = $('#todo-due').value || null;
+      const row = { text, who: $('#todo-who').value || 'both', due, remind_time: (due && $('#todo-time').value) || null,
+        remind: $('#todo-remind').checked, in_cal: !!due && $('#todo-cal').checked };
+      $('#todo-input').value = ''; $('#todo-due').value = ''; $('#todo-time').value = ''; $('#todo-cal').checked = false; $('#todo-remind').checked = true;
+      if (state.demo) { state.todos.push({ ...row, id: 'd' + Date.now(), done: false, created_at: new Date().toISOString() }); render(); return; }
       const { data, error } = await sb.from('todos').insert(row).select().single();
       if (error) { setError(errText(error)); return; }
       state.todos = state.todos.filter((x) => x.id !== data.id).concat(data); render();
@@ -607,15 +625,87 @@ function renderTodo() {
   sel.innerHTML = ['both', 'a', 'b'].map((w) => `<option value="${w}">${esc(whoName(w))}</option>`).join('');
   sel.value = cur;
   $('#todo-filters').innerHTML = filterChips(state.todoFilter, 'data-tf');
-  const t = todayIso(), f = state.todoFilter;
+  const f = state.todoFilter;
   const list = state.todos.filter((x) => f === 'all' || x.who === f || x.who === 'both');
-  const open = list.filter((x) => !x.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created_at.localeCompare(b.created_at));
+  const open = list.filter((x) => !x.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.remind_time || '').localeCompare(b.remind_time || '') || a.created_at.localeCompare(b.created_at));
   const done = list.filter((x) => x.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
-  const extra = (x) => `<span class="pill ${whoClass(x.who)}"><b class="ini">${esc(whoIni(x.who))}</b>${esc(whoName(x.who))}</span>` +
-    (x.due ? `<span class="due${!x.done && x.due < t ? ' late' : ''}">${x.due === t ? 'heute' : fmtShort(x.due)}</span>` : '');
-  $('#todo-open').innerHTML = open.length ? open.map((x) => rowHtml('todos', x, extra(x))).join('') : `<li class="empty">${state.loaded ? 'Keine offenen Aufgaben.' : 'Aufgaben werden geladen …'}</li>`;
+  $('#todo-open').innerHTML = open.length ? open.map((x) => rowHtml('todos', x, todoExtra(x))).join('') : `<li class="empty">${state.loaded ? 'Keine offenen Aufgaben.' : 'Aufgaben werden geladen …'}</li>`;
   $('#todo-done-panel').hidden = !done.length;
-  $('#todo-done').innerHTML = done.map((x) => rowHtml('todos', x, extra(x))).join('');
+  $('#todo-done').innerHTML = done.map((x) => rowHtml('todos', x, todoExtra(x))).join('');
+}
+const hhmm = (s) => (s ? String(s).slice(0, 5) : '');
+function todoExtra(x) {
+  const t = todayIso();
+  const when = x.due ? (x.due === t ? 'heute' : fmtShort(x.due)) + (x.remind_time ? ' ' + hhmm(x.remind_time) : '') : '';
+  return `<span class="pill ${whoClass(x.who)}"><b class="ini">${esc(whoIni(x.who))}</b>${esc(whoName(x.who))}</span>` +
+    (when ? `<span class="due${!x.done && x.due < t ? ' late' : ''}">${esc(when)}${x.remind ? ' 🔔' : ''}${x.in_cal ? ' 📅' : ''}</span>` : '') +
+    `<button class="x" data-todo="${esc(x.id)}" aria-label="Aufgabe bearbeiten">✎</button>`;
+}
+
+// ---------- Aufgabe bearbeiten ----------
+function todoDialogHtml() {
+  return `<div class="overlay" id="td-overlay" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="td-h">
+    <h2 id="td-h">Aufgabe bearbeiten</h2>
+    <form id="td-form">
+      <div class="f"><label class="label" for="td-text">Was</label><input class="field" id="td-text" maxlength="200" required autocomplete="off"></div>
+      <div class="f"><span class="label">Für wen</span><div class="seg" id="td-who"></div></div>
+      <div class="f2"><div class="f"><label class="label" for="td-due">Datum</label><input class="field" id="td-due" type="date"></div>
+        <div class="f"><label class="label" for="td-time">Uhrzeit (optional)</label><input class="field" id="td-time" type="time"></div></div>
+      <label class="check"><input type="checkbox" id="td-remind"> Erinnern (ohne Uhrzeit um 8 Uhr)</label>
+      <label class="check"><input type="checkbox" id="td-cal"> Im Kalender zeigen</label>
+      <label class="check"><input type="checkbox" id="td-done"> Erledigt</label>
+      <p class="err" id="td-err"></p>
+      <div class="actions"><button class="btn danger" type="button" id="td-del">Löschen</button>
+        <div class="r"><button class="btn" type="button" id="td-cancel">Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div></div>
+    </form></div></div>`;
+}
+let tdEditing = null, tdDelArmed = false;
+function openTodo(id) {
+  const x = state.todos.find((r) => r.id === id); if (!x) return;
+  tdEditing = id; tdDelArmed = false;
+  $('#td-text').value = x.text;
+  $('#td-who').innerHTML = ['a', 'b', 'both'].map((w) => `<label class="${whoClass(w)}"><input type="radio" name="td-who" value="${w}" ${x.who === w ? 'checked' : ''}><b class="ini">${esc(whoIni(w))}</b>${esc(whoName(w))}</label>`).join('');
+  $('#td-due').value = x.due || ''; $('#td-time').value = hhmm(x.remind_time);
+  $('#td-remind').checked = x.remind !== false; $('#td-cal').checked = !!x.in_cal; $('#td-done').checked = !!x.done;
+  $('#td-del').textContent = 'Löschen'; $('#td-err').textContent = '';
+  $('#td-overlay').hidden = false;
+}
+const closeTodo = () => { $('#td-overlay').hidden = true; tdEditing = null; };
+function wireTodoDialog() {
+  $('#td-cancel').onclick = closeTodo;
+  $('#td-overlay').onclick = (e) => { if (e.target.id === 'td-overlay') closeTodo(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#td-overlay') && !$('#td-overlay').hidden) closeTodo(); });
+  $('#td-del').onclick = async () => {
+    if (!tdEditing) return;
+    if (!tdDelArmed) { tdDelArmed = true; $('#td-del').textContent = 'Wirklich löschen?'; return; }
+    const id = tdEditing;
+    if (!state.demo) { const { error } = await sb.from('todos').delete().eq('id', id); if (error) { $('#td-err').textContent = errText(error); return; } }
+    state.todos = state.todos.filter((r) => r.id !== id); closeTodo(); render();
+  };
+  $('#td-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const text = $('#td-text').value.trim(); if (!text || !tdEditing) return;
+    const id = tdEditing, old = state.todos.find((r) => r.id === id) || {};
+    const due = $('#td-due').value || null, done = $('#td-done').checked;
+    const patch = { text, who: $('input[name="td-who"]:checked')?.value || 'both', due, remind_time: (due && $('#td-time').value) || null,
+      remind: $('#td-remind').checked, in_cal: !!due && $('#td-cal').checked,
+      done, done_at: done ? old.done_at || new Date().toISOString() : null };
+    if (!state.demo) {
+      const { error } = await sb.from('todos').update(patch).eq('id', id);
+      if (error) { $('#td-err').textContent = errText(error); return; }
+    }
+    state.todos = state.todos.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    closeTodo(); render();
+  };
+}
+// Aufgaben, die im Kalender stehen sollen
+const todosOn = (iso, f) => state.todos.filter((x) => x.in_cal && x.due === iso && visible(x, f))
+  .sort((a, b) => (a.remind_time || '').localeCompare(b.remind_time || ''));
+function todoItem(x) {
+  const time = x.remind_time ? hhmm(x.remind_time) + ' Uhr' : 'ganztägig';
+  return `<li><button class="item td-item ${whoClass(x.who)}${x.done ? ' done' : ''}" data-todo="${esc(x.id)}"><span class="bar"></span><span>
+    <div class="tt"><b class="ini ${whoClass(x.who)}">${esc(whoIni(x.who))}</b>${x.done ? '☑' : '☐'} ${esc(x.text)}</div>
+    <div class="meta">Aufgabe · ${esc(time)} · ${esc(whoName(x.who))}${x.remind ? ' · 🔔' : ''}</div></span></button></li>`;
 }
 
 // ---------- Einstellungen & Push ----------
@@ -801,7 +891,8 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo')) {
   ];
   state.cats = DEFAULT_CATS.map((c) => ({ ...c }));
   state.shopping = [{ id: 's1', text: 'Milch', done: false, created_at: '1' }];
-  state.todos = [{ id: 't1', text: 'Kita-Anmeldung', who: 'both', due: t, done: false, created_at: '1' }];
+  state.todos = [{ id: 't1', text: 'Kita-Anmeldung', who: 'both', due: t, done: false, remind: true, in_cal: false, created_at: '1' },
+    { id: 't2', text: 'Reifen wechseln', who: 'b', due: isoOf(addDays(new Date(), 2)), remind_time: '17:30:00', remind: true, in_cal: true, done: false, created_at: '2' }];
   budgetState.config = { cats: [{ n: 'Lebensmittel', b: 400, c: '#3d8b5a' }, { n: 'Freizeit', b: 60, c: '#5aa39a' }, { n: 'Online', b: 0, c: '#56657a' }], frei: 460, note: '' };
   budgetState.entries = [{ id: 'e1', date: t, month: m, amt: 52.3, cat: 'Lebensmittel', pay: 'gemeinsam', note: 'Wocheneinkauf', created_at: '1' },
     { id: 'e2', date: t, month: m, amt: 19.9, cat: 'Online', pay: 'b', note: '', created_at: '2' }];

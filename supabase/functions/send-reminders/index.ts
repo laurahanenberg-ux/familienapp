@@ -132,16 +132,18 @@ async function runReminders() {
     }
   }
 
-  // Aufgaben: am Fälligkeitstag um 8 Uhr
-  const fire = berlinToUtc(today, "08:00");
-  if (fire <= now && fire > from) {
-    const { data: todos } = await supabase.from("todos").select("*").eq("due", today).eq("done", false).eq("remind", true);
-    for (const t of todos ?? []) {
-      if (!(await claim("todo", t.id, today, 0))) continue;
-      sent += await sendToUsers(recipients(t.family_id, t.who), {
-        title: "Aufgabe für heute", body: t.text, tag: `todo-${t.id}`, url: "./#aufgaben",
-      });
-    }
+  // Aufgaben: am Fälligkeitstag zur gewählten Uhrzeit (ohne Uhrzeit um 8 Uhr)
+  const { data: todos } = await supabase.from("todos").select("*")
+    .eq("done", false).eq("remind", true).gte("due", addDaysIso(today, -1)).lte("due", addDaysIso(today, 1));
+  for (const t of todos ?? []) {
+    const tm = t.remind_time ? String(t.remind_time).slice(0, 5) : "08:00";
+    const fire = berlinToUtc(t.due, tm);
+    if (fire > now || fire <= from) continue;
+    const mins = +tm.slice(0, 2) * 60 + +tm.slice(3, 5);
+    if (!(await claim("todo", t.id, t.due, mins))) continue;
+    sent += await sendToUsers(recipients(t.family_id, t.who), {
+      title: t.remind_time ? `Aufgabe · ${tm} Uhr` : "Aufgabe für heute", body: t.text, tag: `todo-${t.id}`, url: "./#aufgaben",
+    });
   }
   return sent;
 }

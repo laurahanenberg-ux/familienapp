@@ -252,3 +252,26 @@ textarea.field{resize:vertical;min-height:64px}
 .month-pick{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
 
 @media (prefers-reduced-motion:no-preference){.tab,.btn,.chipbtn,.day{transition:background-color .15s,border-color .15s,box-shadow .15s}}
+/* Aufgaben im Kalender: umrandeter Balken in der Personenfarbe */
+.bar.td{background:color-mix(in srgb, var(--c) 14%, var(--surface));color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--c)}
+.bar.td .ck{flex:none;font-size:.8rem;line-height:1}
+.bar.td.done .bt{text-decoration:line-through;opacity:.6}
+.td-item .bar{background:var(--c)}
+.td-item.done .tt{text-decoration:line-through;opacity:.6}
+.todo-form{display:flex;flex-direction:column;gap:8px}
+.todo-form .check{display:inline-flex;align-items:center;gap:6px;font-size:.9rem;white-space:nowrap}
+.todo-form input[type=time]{width:auto}
+@media (max-width:600px){
+  /* Aufgabenliste: nur Kürzel statt Name, damit der Text Platz hat */
+  .row .pill{font-size:0;gap:0;padding:0;background:none}
+  .row .x{padding:2px 5px}
+  .row .txt{flex:1 1 40%}
+}
+@media (max-width:600px){
+  /* Zeile 1: Haken, Text, ×  –  Zeile 2: Person, Datum, ✎ */
+  .row{flex-wrap:wrap;row-gap:2px}
+  .row .txt{flex:1 1 calc(100% - 80px);order:1}
+  .row [data-del]{order:2}
+  .row .pill,.row .due,.row [data-todo]{order:3}
+  .row .pill{margin-left:32px}
+}
