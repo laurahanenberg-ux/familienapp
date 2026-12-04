@@ -167,7 +167,7 @@ function renderAuth(mode = 'login') {
     e.preventDefault();
     const email = $('#a-mail').value.trim(), password = $('#a-pass').value;
     const btn = e.submitter; btn.disabled = true; $('#a-err').textContent = '';
-    const res = reg ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
+    const res = reg ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } }) : await sb.auth.signInWithPassword({ email, password });
     btn.disabled = false;
     if (res.error) { $('#a-err').textContent = errText(res.error); return; }
     if (reg && !res.data.session) $('#a-err').textContent = 'Bitte bestätige zuerst den Link in der E-Mail, die du gerade bekommen hast, und melde dich dann an.';
