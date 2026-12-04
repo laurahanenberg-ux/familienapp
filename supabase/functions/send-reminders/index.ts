@@ -164,6 +164,26 @@ Deno.serve(async (req) => {
     return json({ sent: n });
   }
 
+  // Neuer gemeinsamer Termin: die anderen Familienmitglieder benachrichtigen (nicht die Person, die ihn angelegt hat)
+  if (body?.notifyNew) {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data?.user) return json({ error: "Nicht angemeldet" }, 401);
+    const uid = data.user.id;
+    const { data: me } = await supabase.from("members").select("family_id, name").eq("user_id", uid).maybeSingle();
+    const { data: ev } = await supabase.from("events").select("*").eq("id", String(body.notifyNew)).maybeSingle();
+    if (!me || !ev || ev.family_id !== me.family_id || ev.who !== "both") return json({ sent: 0 });
+    // höchstens einmal pro Termin, und nur kurz nach dem Anlegen
+    if (Date.now() - Date.parse(ev.created_at) > 10 * 60000) return json({ sent: 0 });
+    if (!(await claim("new", ev.id, ev.date, -1))) return json({ sent: 0 });
+    const { data: others } = await supabase.from("members").select("user_id").eq("family_id", me.family_id).neq("user_id", uid);
+    const n = await sendToUsers((others ?? []).map((m) => m.user_id), {
+      title: `Neuer Termin von ${me.name}`,
+      body: `${ev.title} · ${whenLabel(ev.date, berlinDate(Date.now()), ev as Ev)}`,
+      tag: `new-${ev.id}`, url: "./#kalender",
+    });
+    return json({ sent: n });
+  }
+
   // Regelmäßiger Lauf durch pg_cron
   if (!token || token !== Deno.env.get("CRON_SECRET")) return json({ error: "forbidden" }, 403);
   const sent = await runReminders();

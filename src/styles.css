@@ -275,3 +275,7 @@ textarea.field{resize:vertical;min-height:64px}
   .row .pill,.row .due,.row [data-todo]{order:3}
   .row .pill{margin-left:32px}
 }
+/* Vorschläge unter dem Termin-Namen */
+.sugg{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.sug{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface-2);border-radius:9px;padding:8px 10px;text-align:left}
+.sug .muted{margin-left:auto;font-size:.78rem;white-space:nowrap}

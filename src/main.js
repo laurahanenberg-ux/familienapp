@@ -430,7 +430,7 @@ function eventDialogHtml() {
   return `<div class="overlay" id="ev-overlay" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="ev-h">
     <h2 id="ev-h">Neuer Termin</h2>
     <form id="ev-form">
-      <div class="f"><label class="label" for="ev-title">Was</label><input class="field" id="ev-title" maxlength="120" required autocomplete="off" placeholder="z. B. Zahnarzt"></div>
+      <div class="f"><label class="label" for="ev-title">Was</label><input class="field" id="ev-title" maxlength="120" required autocomplete="off" placeholder="z. B. Zahnarzt"><div class="sugg" id="ev-sugg" hidden></div></div>
       <div class="f"><span class="label">Art</span><div class="seg cat" id="ev-cat"></div></div>
       <div class="f"><span class="label">Für wen</span><div class="seg" id="ev-who"></div></div>
       <div class="f2"><div class="f"><label class="label" for="ev-date">Datum</label><input class="field" id="ev-date" type="date" required></div>
@@ -472,7 +472,8 @@ function openEvent(id, date) {
   $('#ev-repeat').value = e ? e.repeat : 'none';
   $('#ev-until').value = e?.until || '';
   $('#ev-note').value = e?.note || '';
-  remSeg(e ? e.reminders : [60]);
+  remSeg(e ? e.reminders : [60, 1440]);
+  $('#ev-sugg').hidden = true;
   $('#ev-del').hidden = !e; $('#ev-del').textContent = 'Löschen';
   $('#ev-series').hidden = !(e && e.repeat !== 'none');
   $('#ev-err').textContent = '';
@@ -485,12 +486,44 @@ function syncForm() {
   $('#ev-times').hidden = $('#ev-allday').checked;
   $('#ev-until-wrap').hidden = rep === 'none';
   $('#ev-span-hint').hidden = rep === 'none' || !($('#ev-enddate').value > $('#ev-date').value);
+  // Enddatum: frühestens der Beginn, damit der Kalender beim Beginn aufgeht
+  $('#ev-enddate').min = $('#ev-date').value;
+  if ($('#ev-enddate').value && $('#ev-enddate').value < $('#ev-date').value) $('#ev-enddate').value = '';
+}
+// Vorschläge aus früheren Terminen (gleicher Name -> Kategorie, Person, Zeiten, Dauer übernehmen)
+let suggList = [];
+function showSuggestions() {
+  const box = $('#ev-sugg'), q = $('#ev-title').value.trim().toLowerCase();
+  if (editing || q.length < 2) { box.hidden = true; return; }
+  const seen = new Map();
+  for (const e of [...state.events].sort((a, b) => b.date.localeCompare(a.date))) {
+    const k = e.title.trim().toLowerCase();
+    if (!seen.has(k) && k.includes(q) && k !== q) seen.set(k, e);
+  }
+  suggList = [...seen.values()].sort((a, b) => a.title.toLowerCase().startsWith(q) ? -1 : b.title.toLowerCase().startsWith(q) ? 1 : 0).slice(0, 5);
+  box.innerHTML = suggList.map((e, i) => `<button type="button" class="sug" data-sug="${i}" style="${catStyle(catOf(e))}"><i class="sw"></i>${esc(e.title)}<span class="muted">${esc(catOf(e).name)} · ${esc(whoName(e.who))}</span></button>`).join('');
+  box.hidden = !suggList.length;
+}
+function applySuggestion(e) {
+  $('#ev-title').value = e.title;
+  const c = $(`input[name="ev-cat"][value="${CSS.escape(catOf(e).key)}"]`); if (c) c.checked = true;
+  const w = $(`input[name="ev-who"][value="${e.who}"]`); if (w) w.checked = true;
+  $('#ev-allday').checked = e.allDay;
+  $('#ev-start').value = e.start || ''; $('#ev-end').value = e.end || '';
+  $('#ev-enddate').value = spanOf(e) ? isoOf(addDays(parse($('#ev-date').value), spanOf(e))) : '';
+  remSeg(e.reminders && e.reminders.length ? e.reminders : (e.allDay ? [0, 1440] : [60, 1440]));
+  $('#ev-sugg').hidden = true;
+  syncForm();
 }
 const closeEvent = () => { $('#ev-overlay').hidden = true; editing = null; };
 function wireEventDialog() {
   $('#ev-allday').onchange = () => { const cur = remSelected(); remSeg(cur.length ? cur : [0]); syncForm(); };
   $('#ev-repeat').onchange = syncForm;
   $('#ev-enddate').onchange = syncForm; $('#ev-date').onchange = syncForm;
+  const endStart = () => { if (!$('#ev-enddate').value && $('#ev-date').value) $('#ev-enddate').value = $('#ev-date').value; };
+  $('#ev-enddate').addEventListener('focus', endStart); $('#ev-enddate').addEventListener('pointerdown', endStart);
+  $('#ev-title').addEventListener('input', showSuggestions);
+  $('#ev-sugg').onclick = (e) => { const b = e.target.closest('[data-sug]'); if (b) applySuggestion(suggList[+b.dataset.sug]); };
   $('#ev-cancel').onclick = closeEvent;
   $('#ev-overlay').onclick = (e) => { if (e.target.id === 'ev-overlay') closeEvent(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#ev-overlay') && !$('#ev-overlay').hidden) closeEvent(); });
@@ -525,6 +558,8 @@ function wireEventDialog() {
     if (btn) btn.disabled = false;
     if (error) { $('#ev-err').textContent = errText(error); return; }
     const saved = toEv(data);
+    // Neuer gemeinsamer Termin: die andere Person bekommt eine Mitteilung
+    if (!editing && saved.who === 'both') sb.functions.invoke('send-reminders', { body: { notifyNew: saved.id } }).catch(() => {});
     state.events = state.events.filter((x) => x.id !== saved.id).concat(saved);
     state.selected = date; const d = parse(date); state.cursor = new Date(d.getFullYear(), d.getMonth(), 1);
     closeEvent(); render();
